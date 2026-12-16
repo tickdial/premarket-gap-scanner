@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Pre-market gap scanner</title>
+<!--
+  Pre-market gap scanner - one file, runs in your browser.
+  Free data from Alpaca (15 minutes delayed). Your keys are kept in this
+  browser only (localStorage) and are sent nowhere except to Alpaca.
+
+  gap %  = last pre-market price / yesterday's close - 1
+  RVAT   = pre-market volume today up to now
+           / average pre-market volume of the last 20 days up to the same time
+           (average floored at 1.5 % of average daily volume, RVAT capped at 50)
+-->
+<style>
+:root{--bg:#e9eaec;--card:#f6f6f7;--field:#fff;--ink:#111214;--mute:#5e636b;--line:#cfd2d6;--acc:#ff4f00;--acc2:#ffe9de;
+  --up:#0d8a54;--upbg:#e1f3ea;--dn:#d0353d;--dnbg:#fbe5e6;--hot:#9a5a00;--hotbg:#fff0d4;--r:14px}
+@media (prefers-color-scheme:dark){:root{--bg:#141517;--card:#1d1f22;--field:#141517;--ink:#eceef0;--mute:#9aa0a8;--line:#2c2f34;
+  --acc:#ff6a26;--acc2:#3a2418;--up:#3ccf8e;--upbg:#12301f;--dn:#ff6b72;--dnbg:#3a1a1d;--hot:#ffc35a;--hotbg:#3a2c10}}
+[hidden]{display:none!important}
+*{box-sizing:border-box;scrollbar-width:none}*::-webkit-scrollbar{display:none}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:20px 16px 48px}
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+h1{font-size:22px;margin:0;letter-spacing:-.01em}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;font-size:13px;font-weight:600;background:var(--line);color:var(--mute)}
+.pill i{width:8px;height:8px;border-radius:50%;background:currentColor}
+.pill.pm{background:var(--hotbg);color:var(--hot)}.pill.open{background:var(--upbg);color:var(--up)}
+.sp{flex:1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:14px}
+.card h2{font-size:16px;margin:0 0 6px}
+.card p{margin:0 0 12px;color:var(--mute)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;align-items:end}
+label{display:block;font-size:13px;font-weight:600;color:var(--mute);margin-bottom:4px}
+input[type=number],input[type=text],input[type=password],input[type=date],input[type=time]{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink);font:inherit}
+input:focus{outline:2px solid var(--acc);outline-offset:0;border-color:transparent}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:10px 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-weight:600;cursor:pointer;text-decoration:none;white-space:nowrap;min-height:42px}
+.btn:hover{border-color:var(--acc)}
+.btn.pri{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.btn.pri:hover{filter:brightness(1.08)}
+.btn:disabled{opacity:.55;cursor:default}
+.btn.sm{padding:6px 12px;min-height:34px;font-size:14px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.tog{position:relative;display:flex;align-items:center;gap:10px;cursor:pointer;font-weight:600;font-size:14px;user-select:none;min-height:42px}
+.tog input{position:absolute;opacity:0;width:1px;height:1px}
+.tog input:focus-visible+span{outline:3px solid var(--acc);outline-offset:2px}
+.btn:focus-visible,summary:focus-visible,.tk:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.tog span{width:42px;height:24px;border-radius:99px;background:var(--line);position:relative;transition:.2s;flex:none}
+.tog span:after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.2s;box-shadow:0 1px 3px #0003}
+.tog input:checked+span{background:var(--acc)}.tog input:checked+span:after{left:21px}
+.status{display:flex;gap:8px 16px;flex-wrap:wrap;color:var(--mute);font-size:14px;margin:4px 0 10px}
+.status b{color:var(--ink)}
+.bar{height:6px;border-radius:99px;background:var(--line);overflow:hidden;margin:6px 0 4px}
+.bar div{height:100%;width:0;background:var(--acc);transition:width .25s}
+.msg{padding:12px 14px;border-radius:10px;margin-bottom:12px;font-size:14px}
+.msg.err{background:var(--dnbg);color:var(--dn)}.msg.ok{background:var(--upbg);color:var(--up)}.msg.info{background:var(--acc2);color:var(--ink)}
+.tbl{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);text-align:right;padding:0;border-bottom:1px solid var(--line)}
+th button{all:unset;cursor:pointer;display:block;padding:10px 10px;text-align:inherit;width:100%;box-sizing:border-box}
+th button:hover{color:var(--ink)}
+th button:focus-visible{outline:3px solid var(--acc);outline-offset:-3px;border-radius:6px}
+th.l{text-align:left}
+td{padding:10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+td.l{text-align:left}
+td.co{white-space:normal;color:var(--mute);max-width:280px}
+tr:last-child td{border-bottom:0}
+tbody tr:hover{background:var(--bg)}
+.tk{display:inline-flex;align-items:center;gap:6px;font-weight:700;padding:5px 10px;border-radius:8px;background:var(--bg);color:var(--ink);text-decoration:none;border:1px solid transparent}
+.tk:hover{border-color:var(--acc)}
+.new{font-size:10px;font-weight:800;padding:2px 6px;border-radius:6px;background:var(--acc);color:#fff;margin-left:6px;vertical-align:middle}
+.gap{display:inline-flex;flex-direction:column;align-items:flex-end;gap:3px;font-weight:700}
+.gap.u{color:var(--up)}.gap.d{color:var(--dn)}
+.gap i{display:block;height:4px;border-radius:9px;background:currentColor;opacity:.55}
+.rv{display:inline-block;padding:2px 8px;border-radius:7px;font-weight:700}
+.rv.hot{background:var(--hotbg);color:var(--hot)}
+.empty{text-align:center;padding:36px 10px;color:var(--mute)}
+details.more summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border:1px solid var(--line);border-radius:10px;font-weight:600;font-size:14px;min-height:40px}
+details.more summary::-webkit-details-marker{display:none}
+details.more summary:before{content:"+";font-weight:800;color:var(--acc)}
+details.more[open] summary:before{content:"\2013"}
+details.more .grid{margin-top:12px}
+.hint{font-size:13px;color:var(--mute);margin-top:6px}
+.howRow{margin-top:14px}
+.msg.demo{background:var(--hotbg);color:var(--hot);display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}.msg.demo .btn{margin-left:auto}.msg.demo b{color:inherit}
+.tk.fake{cursor:default}
+footer{color:var(--mute);font-size:13px;margin-top:18px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+@media (max-width:640px){h1{font-size:19px}td,th button{padding:9px 7px}td.co,th.co,td.pv,th.pv{display:none}.tk{padding:4px 7px}.card{padding:12px}td,th button{padding:8px 4px}table{font-size:14px}.gap i{max-width:36px}th{font-size:11px;letter-spacing:0}}
+/* embedded on tickdial.com: the page around it has the title and the guide link */
+html.emb body{background:transparent}html.emb .wrap{padding:0}html.emb h1,html.emb #howBtn{display:none}html.emb header{margin-bottom:12px}
+</style>
+<script>if (window.top !== window.self) document.documentElement.classList.add("emb");</script>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Pre-market gap scanner</h1>
+    <span class="pill" id="phase"><i></i><span>–</span></span>
+    <div class="sp"></div>
+    <span class="pill" id="clock">–</span>
+    <button class="btn sm" id="keysBtn" type="button">Alpaca keys</button>
+  </header>
+
+  <section class="card" id="keysCard" hidden>
+    <h2>Connect your free Alpaca account</h2>
+    <p>Paste the Key and Secret from your Alpaca <b>paper-trading</b> dashboard. They are saved in this browser only, and this page can only send data to Alpaca – a security rule blocks every other address. Paper keys can't touch real money.</p>
+    <div class="grid">
+      <div><label for="key">Key (starts with PK)</label><input id="key" type="text" autocomplete="off" spellcheck="false" placeholder="PK..."></div>
+      <div><label for="secret">Secret</label><input id="secret" type="password" autocomplete="off" spellcheck="false"></div>
+      <div class="row"><button class="btn pri" id="saveKeys" type="button">Save and scan</button><button class="btn" id="forget" type="button">Forget keys</button></div>
+    </div>
+    <div class="row howRow"><a class="btn" href="https://tickdial.com/guides/premarket-gap-scanner/#step1" target="_top">How do I get free keys? (3 min)</a></div>
+  </section>
+
+  <section class="card">
+    <div class="grid">
+      <div><label for="minGap">Min gap %</label><input id="minGap" type="number" min="0" step="0.5" value="3"></div>
+      <div><label for="minPrice">Min price $</label><input id="minPrice" type="number" min="0" step="0.5" value="1"></div>
+      <div><label for="minVol">Min pre-market $ volume</label><input id="minVol" type="text" inputmode="decimal" value="$50k" placeholder="$50k, $1m"></div>
+      <div><label for="top">Show top</label><input id="top" type="number" min="1" max="100" value="20"></div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn pri" id="scanBtn" type="button">Scan now</button>
+      <label class="tog"><input type="checkbox" id="auto"><span></span>Auto-scan every 3 min</label>
+      <label class="tog"><input type="checkbox" id="downs"><span></span>Include gap-downs</label>
+    </div>
+    <details class="more" style="margin-top:12px">
+      <summary>Replay a past morning</summary>
+      <div class="grid">
+        <div><label for="rDate">Date</label><input id="rDate" type="date"></div>
+        <div><label for="rTime">Time (New York)</label><input id="rTime" type="time" value="09:00"></div>
+        <div class="row"><button class="btn" id="replayBtn" type="button">Replay</button></div>
+      </div>
+      <div class="hint">Shows the list as it looked at that moment. Handy for testing outside pre-market hours.</div>
+    </details>
+  </section>
+
+  <div id="msg" aria-live="polite"></div>
+
+  <section class="card">
+    <div class="status" id="status" aria-live="polite"><span>Press <b>Scan now</b>. Pre-market runs 04:00–09:30 New York time.</span></div>
+    <div class="msg demo" id="demoBan" hidden><span><b>Example data</b> – made-up stocks and numbers, not real prices. Add your free Alpaca keys to scan the real market.</span> <button class="btn sm" id="banKeys" type="button">Add my keys</button></div>
+    <div class="bar" id="bar" hidden><div></div></div>
+    <div class="row" id="tools" hidden style="margin-bottom:8px">
+      <button class="btn sm" id="copyBtn" type="button">Copy tickers</button>
+      <button class="btn sm" id="csvBtn" type="button">Download CSV</button>
+    </div>
+    <div class="tbl"><table id="tbl" hidden>
+      <thead><tr>
+        <th class="l"><button data-k="symbol">Ticker</button></th>
+        <th class="l co"><button data-k="name">Company</button></th>
+        <th><button data-k="gap">Gap</button></th>
+        <th><button data-k="price">Price</button></th>
+        <th class="pv"><button data-k="prev">Prev close</button></th>
+        <th><button data-k="pmDollars">PM $ volume</button></th>
+        <th><button data-k="rvat">RVAT</button></th>
+      </tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <div class="empty" id="empty" hidden><p id="emptyTxt"></p><button class="btn" id="lastBtn" type="button" hidden>Replay last trading morning</button></div>
+  </section>
+
+  <footer>
+    <span>Free data from Alpaca, 15 minutes behind the market. Not investment advice. Ticker buttons and the TradingView button are affiliate links: Tickdial may earn a commission if you sign up, at no extra cost to you.</span>
+    <div class="sp"></div>
+    <a class="btn sm" id="tvBtn" href="https://www.tradingview.com/?aff_id=148701&amp;source=tickdial&amp;aff_sub=scanner-footer" target="_blank" rel="sponsored noopener">Chart it on TradingView</a>
+    <a class="btn sm" id="howBtn" href="https://tickdial.com/guides/premarket-gap-scanner/" target="_blank" rel="noopener">How it works</a>
+  </footer>
+</div>
+
+<script>
+"use strict";
+const DATA = "https://data.alpaca.markets", TRADING = "https://paper-api.alpaca.markets";
+const ET = "America/New_York", PM_OPEN = 240, OPEN = 570;           // minutes after midnight, New York
+const DAYS = 20, FLOOR = 0.015, CAP = 50;
+const $ = id => document.getElementById(id);
+const store = { get(k){ try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+                set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+
+/* ---------- time zones (New York) ---------- */
+const offCache = new Map();
+const offFmt = new Intl.DateTimeFormat("en-US", { timeZone: ET, timeZoneName: "longOffset" });
+function etOffset(ms) {                       // minutes, e.g. -300 in winter
+  const h = Math.floor(ms / 3600000);
+  if (!offCache.has(h)) {
+    const s = offFmt.formatToParts(new Date(ms)).find(p => p.type === "timeZoneName").value;
+    const m = s.match(/([+-])(\d\d):?(\d\d)?/);
+    offCache.set(h, m ? (m[1] === "-" ? -1 : 1) * (+m[2] * 60 + +(m[3] || 0)) : 0);
+  }
+  return offCache.get(h);
+}
+function toET(ms) {                           // {day:"2026-12-10", min: 540}
+  const d = new Date(ms + etOffset(ms) * 60000);
+  return { day: d.toISOString().slice(0, 10), min: d.getUTCHours() * 60 + d.getUTCMinutes() };
+}
+function etToMs(day, min) {                   // New York wall time -> UTC ms
+  const [y, m, d] = day.split("-").map(Number);
+  let ms = Date.UTC(y, m - 1, d, Math.floor(min / 60), min % 60);
+  for (let i = 0; i < 2; i++) ms = Date.UTC(y, m - 1, d, Math.floor(min / 60), min % 60) - etOffset(ms) * 60000;
+  return ms;
+}
+function lastTradingDay() {          // today if its pre-market is over, else the weekday before (holidays not handled)
+  const now = toET(Date.now());
+  let d = now.min >= OPEN ? now.day : addDays(now.day, -1);
+  for (let i = 0; i < 7; i++) { const w = new Date(d + "T12:00:00Z").getUTCDay(); if (w > 0 && w < 6) break; d = addDays(d, -1); }
+  return d;
+}
+const iso = ms => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
+const addDays = (day, n) => new Date(Date.parse(day + "T12:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+const hhmm = min => String(Math.floor(min / 60)).padStart(2, "0") + ":" + String(min % 60).padStart(2, "0");
+const local = ms => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+/* ---------- Alpaca ---------- */
+let keys = store.get("gs_keys");
+class Stop extends Error {}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function get(url) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    let r;
+    try {
+      r = await fetch(url, { headers: { "APCA-API-KEY-ID": keys.key, "APCA-API-SECRET-KEY": keys.secret } });
+    } catch {
+      throw new Stop("Could not reach Alpaca. Check your internet connection and try again.");
+    }
+    if (r.status === 429) { await sleep(3000 * (attempt + 1)); continue; }   // 200 calls/min on the free plan
+    if (r.status === 401) throw new Stop("Alpaca rejected the keys. Press Alpaca keys and paste them again (use your paper-trading keys).");
+    if (r.status === 403) {
+      const t = (await r.text()).toLowerCase();
+      if (t.includes("sip") || t.includes("subscription") || t.includes("recent"))
+        throw new Stop("The free plan can't show the last 15 minutes. Pick an earlier replay time.");
+      throw new Stop("Alpaca rejected the keys. Press Alpaca keys and paste them again (use your paper-trading keys).");
+    }
+    if (!r.ok) throw new Stop(`Alpaca answered ${r.status}. Try again in a minute.`);
+    return r.json();
+  }
+  throw new Stop("Alpaca kept rate-limiting us. Try again in a minute.");
+}
+
+async function bars(symbols, timeframe, start, end, batch, onDone) {
+  const out = {}, chunks = [];
+  for (let i = 0; i < symbols.length; i += batch) chunks.push(symbols.slice(i, i + batch));
+  let next = 0;
+  async function worker() {
+    while (next < chunks.length) {
+      const chunk = chunks[next++];
+      const p = new URLSearchParams({ symbols: chunk.join(","), timeframe, start, limit: 10000, feed: "sip", adjustment: "split" });
+      if (end) p.set("end", end);
+      for (;;) {
+        const data = await get(`${DATA}/v2/stocks/bars?${p}`);
+        for (const [s, rows] of Object.entries(data.bars || {})) (out[s] ||= []).push(...rows);
+        if (!data.next_page_token) break;
+        p.set("page_token", data.next_page_token);
+      }
+      onDone && onDone();
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+  return out;
+}
+
+/* ---------- which stocks: active US common stocks, no ETFs/funds/warrants ---------- */
+const SKIP = /\b(etfs?|etns?|funds?|warrants?|units?|rights?|preferred|notes|debentures?|acquisition corp|depositary units|proshares|direxion|ishares|spdr|invesco|wisdomtree|vaneck|graniteshares|leverage shares|defiance|tradr|t-rex|yieldmax|(?:income|bond|muni\w*|term|credit|floating[- ]rate|duration|dividend|strategy)\b.{0,40}\btrust)\b/i;
+const clean = n => n.split(/\s+(?:-\s+)?(?:Class [A-Z]\s+)?(?:Common Stock|Common Shares|Ordinary Shares|American Depositary Shares|American depositary shares|ADS\b|Depositary Shares)/)[0].replace(/[\s,-]+$/, "");
+
+async function universe() {
+  const today = toET(Date.now()).day, cached = store.get("gs_universe");
+  if (cached && cached.day === today) return cached.names;
+  const names = {};
+  for (const a of await get(`${TRADING}/v2/assets?status=active&asset_class=us_equity`)) {
+    if (a.tradable && ["NASDAQ", "NYSE", "AMEX"].includes(a.exchange) && !SKIP.test(a.name || ""))
+      names[a.symbol] = clean(a.name || "");
+  }
+  store.set("gs_universe", { day: today, names });
+  return names;
+}
+
+/* ---------- the maths ---------- */
+function prevClose(daily, day) {
+  let c = null;
+  for (const b of daily) if (toET(Date.parse(b.t)).day < day) c = b.c;
+  return c;
+}
+function premarket(b5, day) {
+  let last = null, vol = 0, dollars = 0;
+  for (const b of b5) {
+    const t = toET(Date.parse(b.t));
+    if (t.day === day && t.min >= PM_OPEN && t.min < OPEN) { last = b.c; vol += b.v; dollars += b.v * (b.vw || b.c); }
+  }
+  return [last, vol, dollars];
+}
+function rvat(b5, day, cut, avgDaily) {
+  const byDay = {};
+  for (const b of b5) {
+    const t = toET(Date.parse(b.t));
+    if (t.min >= PM_OPEN && t.min < cut) byDay[t.day] = (byDay[t.day] || 0) + b.v;
+  }
+  const hist = Object.keys(byDay).filter(d => d < day).sort().slice(-DAYS).map(d => byDay[d]);
+  if (hist.length < 5) return null;
+  const avg = Math.max(hist.reduce((a, b) => a + b, 0) / hist.length, FLOOR * avgDaily);
+  return avg > 0 ? Math.round(Math.min((byDay[day] || 0) / avg, CAP) * 100) / 100 : null;
+}
+
+async function scan(opt, replay) {
+  progress(2, "Loading the stock list…");
+  const names = await universe(), symbols = Object.keys(names);
+  const nowMs = Date.now();
+  const atMs = replay ? etToMs(replay.day, replay.min) : nowMs;
+  const day = toET(atMs).day, end = replay ? iso(atMs) : null;
+  const steps = Math.ceil(symbols.length / 200) * 2 + 2;
+  let done = 0; const tick = () => progress(5 + 80 * (++done / steps), "Fetching prices…");
+
+  const [daily, intra] = await Promise.all([
+    bars(symbols, "1Day", addDays(day, -12), end, 200, tick),
+    bars(symbols, "5Min", iso(etToMs(day, PM_OPEN)), end, 200, tick),
+  ]);
+
+  let rows = [];
+  for (const s of symbols) {
+    const d = daily[s] || [], prev = prevClose(d, day);
+    const [last, pmVol, pmDollars] = premarket(intra[s] || [], day);
+    if (!prev || !last || last < opt.minPrice) continue;
+    const gap = (last / prev - 1) * 100;
+    if (gap < opt.minGap && !(opt.downs && gap <= -opt.minGap)) continue;
+    if (pmDollars < opt.minVol) continue;
+    const past = d.filter(b => toET(Date.parse(b.t)).day < day).slice(-10).map(b => b.v);
+    rows.push({ symbol: s, name: names[s], gap: Math.round(gap * 100) / 100, price: last, prev, pmVol, pmDollars,
+                avgVol: past.length ? past.reduce((a, b) => a + b, 0) / past.length : 0, rvat: null });
+  }
+  rows.sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap));
+  rows = rows.slice(0, opt.top);
+
+  if (rows.length) {                          // RVAT only for the leaders: it needs 20 days of 5-minute bars
+    progress(88, "Comparing volume with the last 20 days…");
+    const hist = await bars(rows.map(r => r.symbol), "5Min", iso(etToMs(addDays(day, -32), PM_OPEN)), end, 25);
+    const cutMs = replay ? atMs : nowMs;
+    const cut = Math.min(Math.max(toET(cutMs - 15 * 60000).min, PM_OPEN), OPEN);   // free data is 15 min behind
+    for (const r of rows) r.rvat = rvat(hist[r.symbol] || [], day, cut, r.avgVol);
+  }
+  const dataMs = replay ? atMs : nowMs - 15 * 60000;
+  return { rows, count: symbols.length, dataMs, day, replay: !!replay };
+}
+
+
+/* ---------- example data: made-up tickers and numbers, so the page can be tried without keys ---------- */
+const DEMO = [  // ticker, company, gap %, price, pre-market $ volume, RVAT
+  ["HYPX","Hyperion Biotech",418.6,4.77,48.3e6,50],
+  ["NVLX","Novalux Therapeutics",58.4,4.12,21.6e6,50],["QRTZ","Quartzline Robotics",37.9,12.85,9.4e6,18.2],
+  ["BLMR","Bloomridge Foods",31.2,2.31,3.9e6,11.6],["KVRA","Kavora Biosciences",26.7,1.74,1.8e6,7.9],
+  ["ZEPH","Zephyrion Energy",22.5,8.96,5.2e6,6.4],["TALN","Talonvex Systems",19.8,33.10,12.3e6,4.1],
+  ["ORVX","Orvex Medical",17.3,5.47,0.86e6,3.3],["FENX","Fenwick Exploration",15.9,1.39,0.41e6,2.6],
+  ["MIRQ","Miraquest Software",14.6,21.70,2.7e6,5.2],["CYLO","Cylon Genomics",12.8,3.05,0.29e6,1.8],
+  ["HALZ","Halzen Aerospace",11.4,47.25,6.1e6,3.7],["PLXR","Plexara Holdings",10.2,6.64,0.18e6,0.9],
+  ["VEXA","Vexa Mobility",9.7,15.38,1.2e6,2.2],["SOLQ","Solquist Solar",8.9,2.87,0.13e6,1.1],
+  ["ARKV","Arkvale Pharma",8.1,9.12,0.64e6,1.9],["LUMQ","Lumiq Networks",7.6,26.40,3.3e6,2.8],
+  ["WYLD","Wyldstone Brands",6.9,4.48,0.095e6,0.7],["OPTQ","Optiqa Labs",6.2,11.05,0.52e6,1.4],
+  ["BRZN","Brazen Retail Group",5.8,1.86,0.071e6,0.6],["CALQ","Calquin Minerals",5.1,3.72,0.23e6,1.3],
+  ["JOVX","Jovix Media",4.7,18.90,0.88e6,1.6],["TRKZ","Trekzon Logistics",4.2,7.33,0.11e6,0.8],
+  ["NEXQ","Nexquay Financial",3.8,29.60,1.5e6,1.2],["ODYX","Odyx Gaming",3.4,5.95,0.062e6,0.5],
+  ["PRZM","Prizma Optics",-12.6,8.40,2.4e6,6.9],["ZYNQ","Zynq Health",-8.3,2.18,0.47e6,2.4],
+  ["KORQ","Korq Materials",-5.2,14.75,0.39e6,1.5],
+];
+function runDemo() {
+  const opt = options(), cap = 50;
+  let rows = DEMO.map(([symbol, name, gap, price, usdVol, rv]) => ({ symbol, name, gap, price,
+    prev: Math.round(price / (1 + gap / 100) * 100) / 100, pmDollars: usdVol, pmVol: Math.round(usdVol / price),
+    rvat: Math.min(rv, cap), fake: true }))
+    .filter(r => r.price >= opt.minPrice && r.pmDollars >= opt.minVol && (r.gap >= opt.minGap || (opt.downs && r.gap <= -opt.minGap)));
+  rows.sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap));
+  started = Date.now(); seen = null; say("");
+  result = { rows: rows.slice(0, opt.top), count: 5413, dataMs: etToMs(toET(Date.now()).day, 540), day: "example", replay: false, demo: true };
+  render();
+}
+/* ---------- screen ---------- */
+let result = null, sortKey = "gap", sortDir = -1, seen = null, timer = null, busy = false, started = 0;
+
+function progress(p, text) {
+  $("bar").hidden = false; $("bar").firstElementChild.style.width = p + "%";
+  $("status").innerHTML = `<span>${text}</span>`;
+}
+function say(text, kind = "err") { $("msg").innerHTML = text ? `<div class="msg ${kind}">${text}</div>` : ""; }
+const usd = n => { if (n == null) return "–"; const [d, u] = n >= 1e9 ? [1e9, "b"] : n >= 1e6 ? [1e6, "m"] : n >= 1e3 ? [1e3, "k"] : [1, ""];
+  const v = n / d; return "$" + (v >= 10 || u === "" ? Math.round(v) : +v.toFixed(1)) + u; };
+const parseUsd = t => { const m = String(t).toLowerCase().replace(/[$,\s]/g, "").match(/^(\d*\.?\d+)([kmb]?)$/); return m ? +m[1] * ({ k: 1e3, m: 1e6, b: 1e9 }[m[2]] || 1) : NaN; };
+const human = n => n == null ? "–" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : String(Math.round(n));
+const money = n => n >= 1 ? n.toFixed(2) : n.toFixed(4);
+const tv = (path, sub) => `https://www.tradingview.com${path}${path.includes("?") ? "&" : "?"}aff_id=148701&source=tickdial&aff_sub=${sub}`;   // affiliate link
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function options() {
+  const num = (id, def) => { const v = parseFloat($(id).value); return isFinite(v) && v >= 0 ? v : def; };
+  const o = { minGap: num("minGap", 3), minPrice: num("minPrice", 1), minVol: (v => isFinite(v) && v >= 0 ? v : 50000)(parseUsd($("minVol").value)),
+              top: Math.max(1, Math.min(100, Math.round(num("top", 20)))), downs: $("downs").checked };
+  store.set("gs_opts2", o);
+  return o;
+}
+
+function render() {
+  if (!result) return;
+  const { rows, count, dataMs, replay, demo } = result;
+  const etT = hhmm(toET(dataMs).min);
+  $("demoBan").hidden = !demo;
+  if (demo) $("status").innerHTML = `<span>Example morning at <b>09:00 New York</b></span><span><b>${rows.length}</b> gappers</span>`;
+  else $("status").innerHTML =
+    `<span>${replay ? "Replay of" : "Data up to"} <b>${etT} New York</b> (${local(dataMs)} your time)</span>` +
+    `<span><b>${rows.length}</b> gappers · ${count.toLocaleString()} stocks scanned</span>` +
+    `<span>Scan took ${((Date.now() - started) / 1000).toFixed(0)}s</span>`;
+  $("bar").hidden = true;
+  $("tools").hidden = !rows.length;
+  $("tbl").hidden = !rows.length;
+  $("empty").hidden = !!rows.length;
+  if (!rows.length) {
+    const t = toET(Date.now()).min;
+    const wd = new Date(Date.now() + etOffset(Date.now()) * 60000).getUTCDay(), closed = !replay && !result.demo && (wd === 0 || wd === 6 || t < PM_OPEN + 20);
+    $("lastBtn").hidden = !closed;
+    $("emptyTxt").textContent = closed ? "The market is closed right now. Pre-market runs 04:00–09:30 New York time, Monday to Friday." : result.demo ? "No example stocks match these filters. Try a lower minimum." : replay ? "No stocks matched your filters at that moment."
+      : t < PM_OPEN ? "Pre-market hasn't started yet. It runs 04:00–09:30 New York time."
+      : "No gappers match your filters yet. Try a lower minimum gap or volume.";
+    return;
+  }
+  const sorted = [...rows].sort((a, b) => {
+    const x = a[sortKey], y = b[sortKey];
+    if (x == null) return 1; if (y == null) return -1;
+    return (typeof x === "string" ? x.localeCompare(y) : sortKey === "gap" ? Math.abs(x) - Math.abs(y) : x - y) * sortDir;
+  });
+  const maxGap = Math.max(...rows.map(r => Math.abs(r.gap)));
+  $("tbl").tBodies[0].innerHTML = sorted.map(r => {
+    const up = r.gap >= 0, w = Math.max(6, 60 * Math.abs(r.gap) / maxGap);
+    const isNew = seen && !seen.has(r.symbol);
+    return `<tr>
+      <td class="l">${r.fake ? `<span class="tk fake" title="Made-up example ticker">${esc(r.symbol)}</span>` : `<a class="tk" href="${tv("/chart/?symbol=" + encodeURIComponent(r.symbol), "scanner-ticker")}" target="_blank" rel="sponsored noopener" title="Open chart on TradingView">${esc(r.symbol)}</a>`}${isNew ? '<span class="new">NEW</span>' : ""}</td>
+      <td class="l co">${esc(r.name)}</td>
+      <td><span class="gap ${up ? "u" : "d"}">${up ? "+" : ""}${r.gap.toFixed(1)}%<i style="width:${w}px"></i></span></td>
+      <td>${money(r.price)}</td>
+      <td class="pv">${money(r.prev)}</td>
+      <td title="${r.pmVol.toLocaleString()} shares">${usd(r.pmDollars)}</td>
+      <td>${r.rvat == null ? "–" : `<span class="rv ${r.rvat >= 2 ? "hot" : ""}">${r.rvat.toFixed(1)}x</span>`}</td>
+    </tr>`;
+  }).join("");
+  document.querySelectorAll("th button").forEach(b =>
+    b.textContent = b.textContent.replace(/ [▲▼]$/, "") + (b.dataset.k === sortKey ? (sortDir < 0 ? " ▼" : " ▲") : ""));
+}
+
+let lastReplay = null;
+async function run(replay, note) {
+  if (busy) return;
+  if (!keys) { showKeys(true, true); say("Add your Alpaca keys first – or try the example data.", "info"); return; }
+  lastReplay = replay || null;
+  busy = true; started = Date.now(); say("");
+  $("scanBtn").disabled = $("replayBtn").disabled = true;
+  try {
+    const prev = result && !result.replay && !result.demo && !replay ? new Set(result.rows.map(r => r.symbol)) : null;
+    result = await scan(options(), replay);
+    seen = prev;
+    render();
+    if (note) say(note, "ok");
+  } catch (e) {
+    $("bar").hidden = true;
+    $("status").innerHTML = "<span>Scan stopped.</span>";
+    say(esc(e instanceof Stop ? e.message : "Something went wrong: " + e.message));
+    if (e instanceof Stop && e.message.includes("keys")) showKeys(true, true);
+  } finally {
+    busy = false; $("scanBtn").disabled = $("replayBtn").disabled = false;
+  }
+}
+
+function schedule() {
+  clearInterval(timer); timer = null;
+  if (!$("auto").checked) return;
+  timer = setInterval(() => {
+    const t = toET(Date.now()).min;
+    if (t >= OPEN + 15) { $("auto").checked = false; clearInterval(timer); say("Auto-scan stopped: the market is open.", "info"); return; }
+    run();
+  }, 180000);
+}
+
+function showKeys(show, focus) {
+  $("keysCard").hidden = !show;
+  $("forget").hidden = !keys;
+  if (!show) return;
+  $("key").value = keys ? keys.key : ""; $("secret").value = keys ? keys.secret : "";
+  if (focus) {                                    // only when the visitor asked for it, never on page load
+    try { if (window.frameElement) window.frameElement.scrollIntoView({ behavior: "smooth", block: "start" }); else window.scrollTo({ top: 0, behavior: "smooth" }); } catch {}
+    $("key").focus({ preventScroll: true });
+  }
+}
+
+function tickClock() {
+  const now = Date.now(), t = toET(now), wd = new Date(now + etOffset(now) * 60000).getUTCDay();
+  const weekday = wd > 0 && wd < 6;
+  const [cls, text] = !weekday ? ["", "Weekend"] : t.min >= PM_OPEN && t.min < OPEN ? ["pm", "Pre-market"]
+    : t.min >= OPEN && t.min < 960 ? ["open", "Market open"] : ["", "Market closed"];
+  $("phase").className = "pill " + cls; $("phase").lastElementChild.textContent = text;
+  $("clock").textContent = `New York ${hhmm(t.min)} · you ${local(now)}`;
+}
+
+/* ---------- wiring ---------- */
+$("scanBtn").onclick = () => run();
+$("replayBtn").onclick = () => {
+  const d = $("rDate").value, tm = $("rTime").value || "09:00";
+  if (!d) { say("Pick a date to replay.", "info"); return; }
+  const [h, m] = tm.split(":").map(Number);
+  run({ day: d, min: h * 60 + m });
+};
+$("auto").onchange = () => { schedule(); if ($("auto").checked) run(); };
+$("downs").onchange = () => refilter();
+function refilter() { if (!result || busy) return; if (result.demo) runDemo(); else run(lastReplay || undefined); }
+$("keysBtn").onclick = () => showKeys($("keysCard").hidden, true);
+$("saveKeys").onclick = () => {
+  const key = $("key").value.trim().replace(/^"|"$/g, ""), secret = $("secret").value.trim().replace(/^"|"$/g, "");
+  if (!key || !secret) { say("Paste both the Key and the Secret.", "info"); return; }
+  keys = { key, secret }; store.set("gs_keys", keys); showKeys(false);
+  run(undefined, "Keys saved in this browser. This is the real market now.");
+};
+$("banKeys").onclick = () => showKeys(true, true);
+$("lastBtn").onclick = () => { $("rDate").value = lastTradingDay(); $("rTime").value = "09:00"; run({ day: lastTradingDay(), min: 540 }); };
+["minGap", "minPrice", "minVol", "top"].forEach(id => $(id).addEventListener("change", refilter));
+$("forget").onclick = () => { try { localStorage.removeItem("gs_keys"); } catch {} keys = null; $("key").value = $("secret").value = ""; $("forget").hidden = true; runDemo(); say("Keys removed from this browser. Showing example data again.", "ok"); };
+document.querySelectorAll("th button").forEach(b => b.onclick = () => {
+  const k = b.dataset.k;
+  sortDir = sortKey === k ? -sortDir : (k === "symbol" || k === "name" ? 1 : -1); sortKey = k; render();
+});
+$("copyBtn").onclick = async () => {
+  const text = result.rows.map(r => r.symbol).join(",");
+  try { await navigator.clipboard.writeText(text); say(`Tickers copied. Paste them into a TradingView watchlist. <a class="btn sm" href="${tv("/", "scanner-copy")}" target="_blank" rel="sponsored noopener">Open TradingView</a>`, "ok"); }
+  catch { say("Copy failed. Tickers: " + esc(text), "info"); }
+};
+$("csvBtn").onclick = () => {
+  const head = ["symbol", "name", "gap_pct", "price", "prev_close", "pm_shares", "pm_dollar_volume", "rvat"];
+  const lines = [head.join(",")].concat(result.rows.map(r =>
+    [r.symbol, `"${r.name.replace(/"/g, '""')}"`, r.gap, r.price, r.prev, r.pmVol, Math.round(r.pmDollars), r.rvat ?? ""].join(",")));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
+  a.download = `gappers_${result.day}_${hhmm(toET(result.dataMs).min).replace(":", "")}.csv`;
+  a.click(); URL.revokeObjectURL(a.href);
+};
+
+const o = store.get("gs_opts2");
+if (o) { $("minGap").value = o.minGap; $("minPrice").value = o.minPrice; $("minVol").value = usd(o.minVol); $("top").value = o.top; $("downs").checked = !!o.downs; }
+$("rDate").value = lastTradingDay();
+tickClock(); setInterval(tickClock, 15000);
+if (!keys) { showKeys(true); runDemo(); }   // show the tool working straight away, with clearly marked example data
+</script>
+</body>
+</html>
